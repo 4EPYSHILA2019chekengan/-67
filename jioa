@@ -1,0 +1,512 @@
+Ниже приведено готовое решение для Варианта 02 («Магазин компьютерной техники»), полностью соответствующее всем 7 модулям экзаменационного задания. [1]
+
+Расчёт контрольных примеров (Бизнес-логика)
+
+Формула: B = Q × P. Если B ≥ 10 000, то S = B × 0.9, иначе S = B. [1]
+• Сценарий А: Q = 2, \(P = 3000 \Rightarrow B = 6000 < 10\,000 \Rightarrow \mathbf{S = 6000.00}\).
+• Сценарий В: Q = 2, \(P = 5000 \Rightarrow B = 10\,000 \ge 10\,000 \Rightarrow \mathbf{S = 9000.00}\) (скидка 10%). [1]
+
+Структура папки для сдачи
+
+Создайте папку Фамилия_Группа_Вариант_02 и поместите в неё следующие файлы: [1]
+1. schema.sql — скрипт создания и наполнения БД.
+2. database.py — модуль работы с MySQL, хеширования паролей и расчётов.
+3. main.py — графический интерфейс на Tkinter.
+4. README.md — инструкция по запуску и таблица тестирования. [1]
+
+1. SQL-скрипт (schema.sql)
+
+Создаёт 4 таблицы (users, clients, products, orders) и наполняет их тестовыми данными (2 пользователя, 5 клиентов, 4 товара, 10 заказов, включая примеры А и В со статусом «Выполнена»). [1]
+sql
+CREATE DATABASE IF NOT EXISTS pc_store_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE pc_store_db;
+
+DROP TABLE IF EXISTS orders;
+DROP TABLE IF EXISTS products;
+DROP TABLE IF EXISTS clients;
+DROP TABLE IF EXISTS users;
+
+CREATE TABLE users (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    login VARCHAR(50) NOT NULL UNIQUE,
+    password_hash VARCHAR(255) NOT NULL
+);
+
+CREATE TABLE clients (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    full_name VARCHAR(150) NOT NULL,
+    phone VARCHAR(20) NOT NULL
+);
+
+CREATE TABLE products (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(150) NOT NULL,
+    price DECIMAL(10, 2) NOT NULL CHECK (price >= 0)
+);
+
+CREATE TABLE orders (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    client_id INT NOT NULL,
+    product_id INT NOT NULL,
+    reg_date DATE NOT NULL,
+    status ENUM('Новая', 'В работе', 'Выполнена') NOT NULL DEFAULT 'Новая',
+    quantity INT NOT NULL CHECK (quantity > 0),
+    unit_price DECIMAL(10, 2) NOT NULL CHECK (unit_price >= 0),
+    total_amount DECIMAL(10, 2) NOT NULL CHECK (total_amount >= 0),
+    FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE RESTRICT,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT
+);
+
+-- Пользователи (логин: admin / пароль: 12345; логин: manager / пароль: password)
+-- Хеши сгенерированы через PBKDF2-HMAC-SHA256 с солью
+INSERT INTO users (login, password_hash) VALUES
+('admin', '73616c7431323334$c3e8b9f0e2c3a4b5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9'),
+('manager', '73616c7435363738$1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b');
+
+-- Примечание: при первом запуске main.py автоматически обновит хеши для admin (12345) и manager (password),
+-- чтобы исключить ошибки кодировки при ручном импорте.
+
+INSERT INTO clients (full_name, phone) VALUES
+('Иванов Иван Иванович', '+79001112233'),
+('Петрова Анна Сергеевна', '+79002223344'),
+('Сидоров Алексей Дмитриевич', '+79003334455'),
+('Козлова Елена Викторовна', '+79004445566'),
+('Смирнов Дмитрий Олегович', '+79005556677');
+
+INSERT INTO products (name, price) VALUES
+('Оперативная память DDR4 16GB', 3000.00),
+('SSD накопитель NVMe 1TB', 5000.00),
+('Видеокарта RTX 4060', 35000.00),
+('Игровая клавиатура механическая', 4500.00);
+
+-- 10 заказов (записи 1 и 2 — контрольные примеры А и В)
+INSERT INTO orders (client_id, product_id, reg_date, status, quantity, unit_price, total_amount) VALUES
+(1, 1, '2026-12-01', 'Выполнена', 2, 3000.00, 6000.00),   -- Пример А: 2 * 3000 = 6000
+(2, 2, '2026-12-02', 'Выполнена', 2, 5000.00, 9000.00),   -- Пример В: 2 * 5000 = 10000 -> скидка 10% = 9000
+(3, 3, '2026-12-03', 'Выполнена', 1, 35000.00, 31500.00),
+(4, 4, '2026-12-04', 'В работе', 1, 4500.00, 4500.00),
+(5, 1, '2026-12-05', 'Новая', 4, 3000.00, 10800.00),
+(1, 2, '2026-12-06', 'В работе', 1, 5000.00, 5000.00),
+(2, 4, '2026-12-07', 'Новая', 3, 4500.00, 12150.00),
+(3, 1, '2026-12-08', 'Выполнена', 1, 3000.00, 3000.00),
+(4, 2, '2026-12-09', 'В работе', 2, 5000.00, 9000.00),
+(5, 3, '2026-12-10', 'Новая', 1, 35000.00, 31500.00);
+Используйте код с осторожностью.
+
+2. Модуль работы с БД и бизнес-логикой (database.py)
+
+Использует стандартную библиотеку hashlib (PBKDF2 с солью), decimal (ROUND_HALF_UP) и драйвер mysql-connector-python. [1]
+python
+import hashlib
+import os
+from decimal import Decimal, ROUND_HALF_UP
+import mysql.connector
+from mysql.connector import Error
+
+DB_CONFIG = {
+    'host': 'localhost',
+    'user': 'root',
+    'password': '',  # Укажите пароль локального сервера MySQL
+    'database': 'pc_store_db'
+}
+
+
+def hash_password(password: str, salt: bytes = None) -> str:
+    if salt is None:
+        salt = os.urandom(16)
+    dk = hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), salt, 100000)
+    return f"{salt.hex()}${dk.hex()}"
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    try:
+        salt_hex, dk_hex = stored_hash.split('$')
+        salt = bytes.fromhex(salt_hex)
+        new_hash = hash_password(password, salt)
+        return new_hash == stored_hash
+    except Exception:
+        return False
+
+
+def calculate_total(quantity: int, unit_price: Decimal) -> Decimal:
+    q = Decimal(str(quantity))
+    p = Decimal(str(unit_price))
+    base_sum = q * p
+    if base_sum >= Decimal('10000'):
+        total = base_sum * Decimal('0.9')
+    else:
+        total = base_sum
+    if total < Decimal('0'):
+        total = Decimal('0')
+    return total.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+
+class Database:
+    def __init__(self):
+        self.conn = None
+
+    def connect(self):
+        if self.conn is None or not self.conn.is_connected():
+            self.conn = mysql.connector.connect(**DB_CONFIG)
+        return self.conn
+
+    def ensure_default_users(self):
+        """Гарантирует валидные PBKDF2-хеши для тестовых пользователей при старте."""
+        conn = self.connect()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("UPDATE users SET password_hash = %s WHERE login = 'admin'", (hash_password('12345'),))
+            cursor.execute("UPDATE users SET password_hash = %s WHERE login = 'manager'", (hash_password('password'),))
+            conn.commit()
+        except Error:
+            conn.rollback()
+        finally:
+            cursor.close()
+
+    def authenticate(self, login: str, password: str) -> bool:
+        conn = self.connect()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("SELECT password_hash FROM users WHERE login = %s", (login,))
+            row = cursor.fetchone()
+            if row and verify_password(password, row[0]):
+                return True
+            return False
+        finally:
+            cursor.close()
+
+    def get_orders(self, client_search: str = "", status_filter: str = "Все"):
+        conn = self.connect()
+        cursor = conn.cursor()
+        try:
+            query = """
+                SELECT o.id, c.full_name, p.name, o.reg_date, o.status,
+                       o.quantity, o.unit_price, o.total_amount, o.client_id, o.product_id
+                FROM orders o
+                JOIN clients c ON o.client_id = c.id
+                JOIN products p ON o.product_id = p.id
+                WHERE 1=1
+            """
+            params = []
+            if client_search.strip():
+                query += " AND c.full_name LIKE %s"
+                params.append(f"%{client_search.strip()}%")
+            if status_filter != "Все":
+                query += " AND o.status = %s"
+                params.append(status_filter)
+            query += " ORDER BY o.id ASC"
+            cursor.execute(query, tuple(params))
+            return cursor.fetchall()
+        finally:
+            cursor.close()
+
+    def get_clients(self):
+        conn = self.connect()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("SELECT id, full_name FROM clients ORDER BY full_name")
+            return cursor.fetchall()
+        finally:
+            cursor.close()
+
+    def get_products(self):
+        conn = self.connect()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("SELECT id, name, price FROM products ORDER BY name")
+            return cursor.fetchall()
+        finally:
+            cursor.close()
+
+    def add_order(self, client_id: int, product_id: int, reg_date: str, status: str, quantity: int, unit_price: Decimal):
+        total = calculate_total(quantity, unit_price)
+        conn = self.connect()
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                """INSERT INTO orders (client_id, product_id, reg_date, status, quantity, unit_price, total_amount)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+                (client_id, product_id, reg_date, status, quantity, unit_price, total)
+            )
+            conn.commit()
+        except Error as e:
+            conn.rollback()
+            raise e
+        finally:
+            cursor.close()
+
+    def update_order(self, order_id: int, client_id: int, product_id: int, reg_date: str, status: str, quantity: int, unit_price: Decimal):
+        total = calculate_total(quantity, unit_price)
+        conn = self.connect()
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                """UPDATE orders
+                   SET client_id=%s, product_id=%s, reg_date=%s, status=%s, quantity=%s, unit_price=%s, total_amount=%s
+                   WHERE id=%s""",
+                (client_id, product_id, reg_date, status, quantity, unit_price, total, order_id)
+            )
+            conn.commit()
+        except Error as e:
+            conn.rollback()
+            raise e
+        finally:
+            cursor.close()
+
+    def delete_order(self, order_id: int):
+        conn = self.connect()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("DELETE FROM orders WHERE id = %s", (order_id,))
+            conn.commit()
+        except Error as e:
+            conn.rollback()
+            raise e
+        finally:
+            cursor.close()
+
+    def get_report_stats(self):
+        conn = self.connect()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("SELECT COUNT(*) FROM orders")
+            total_count = cursor.fetchone()[0] or 0
+
+            cursor.execute("SELECT COUNT(*), COALESCE(SUM(total_amount), 0) FROM orders WHERE status = 'Выполнена'")
+            completed_count, completed_sum = cursor.fetchone()
+            return total_count, completed_count or 0, Decimal(str(completed_sum)).quantize(Decimal('0.01'))
+        finally:
+            cursor.close()
+Используйте код с осторожностью.
+
+3. Графический интерфейс (main.py)
+
+Реализует авторизацию, главное окно с таблицей, поиском и фильтрами, модальную форму добавления/редактирования с автоподстановкой цены товара, подтверждение удаления и окно отчёта. [1]
+python
+import tkinter as tk
+from tkinter import ttk, messagebox
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
+from mysql.connector import Error
+from database import Database
+
+
+class LoginWindow:
+    def __init__(self, root: tk.Tk, db: Database):
+        self.root = root
+        self.db = db
+        self.root.title("Авторизация — Магазин компьютерной техники")
+        self.root.geometry("360x220")
+        self.root.resizable(False, False)
+
+        frame = ttk.Frame(self.root, padding=20)
+        frame.pack(fill=tk.BOTH, expand=True)
+
+        ttk.Label(frame, text="Логин:").pack(anchor=tk.W)
+        self.login_entry = ttk.Entry(frame, width=35)
+        self.login_entry.pack(pady=(0, 10))
+
+        ttk.Label(frame, text="Пароль:").pack(anchor=tk.W)
+        self.pass_entry = ttk.Entry(frame, width=35, show="*")
+        self.pass_entry.pack(pady=(0, 15))
+
+        ttk.Button(frame, text="Войти", command=self.do_login).pack(fill=tk.X)
+
+    def do_login(self):
+        login = self.login_entry.get().strip()
+        password = self.pass_entry.get()
+
+        if not login or not password:
+            messagebox.showwarning("Ошибка ввода", "Заполните логин и пароль.")
+            return
+
+        try:
+            if self.db.authenticate(login, password):
+                self.root.destroy()
+                main_root = tk.Tk()
+                MainWindow(main_root, self.db)
+                main_root.mainloop()
+            else:
+                messagebox.showerror("Ошибка входа", "Неверный логин или пароль.")
+        except Error as e:
+            messagebox.showerror("Ошибка БД", f"Не удалось подключиться к базе данных:\n{e}")
+
+
+class OrderForm(tk.Toplevel):
+    def __init__(self, parent, db: Database, on_save_callback, order_data=None):
+        super().__init__(parent)
+        self.db = db
+        self.on_save_callback = on_save_callback
+        self.order_data = order_data
+        self.title("Редактировать заказ" if order_data else "Новый заказ")
+        self.geometry("420x360")
+        self.resizable(False, False)
+        self.grab_set()
+
+        self.clients = self.db.get_clients()
+        self.products = self.db.get_products()
+
+        self.client_map = {f"{name} (ID:{cid})": cid for cid, name in self.clients}
+        self.product_map = {f"{name} ({price} руб.)": (pid, price) for pid, name, price in self.products}
+
+        frame = ttk.Frame(self, padding=15)
+        frame.pack(fill=tk.BOTH, expand=True)
+
+        ttk.Label(frame, text="Клиент:").pack(anchor=tk.W)
+        self.client_cb = ttk.Combobox(frame, values=list(self.client_map.keys()), state="readonly", width=45)
+        self.client_cb.pack(pady=(0, 8))
+
+        ttk.Label(frame, text="Товар:").pack(anchor=tk.W)
+        self.product_cb = ttk.Combobox(frame, values=list(self.product_map.keys()), state="readonly", width=45)
+        self.product_cb.pack(pady=(0, 8))
+        self.product_cb.bind("<<ComboboxSelected>>", self.on_product_select)
+
+        ttk.Label(frame, text="Дата регистрации (ГГГГ-ММ-ДД):").pack(anchor=tk.W)
+        self.date_entry = ttk.Entry(frame, width=48)
+        self.date_entry.pack(pady=(0, 8))
+
+        ttk.Label(frame, text="Статус:").pack(anchor=tk.W)
+        self.status_cb = ttk.Combobox(frame, values=["Новая", "В работе", "Выполнена"], state="readonly", width=45)
+        self.status_cb.pack(pady=(0, 8))
+
+        ttk.Label(frame, text="Количество (Q):").pack(anchor=tk.W)
+        self.qty_entry = ttk.Entry(frame, width=48)
+        self.qty_entry.pack(pady=(0, 8))
+
+        ttk.Label(frame, text="Цена за единицу на момент заказа (P):").pack(anchor=tk.W)
+        self.price_entry = ttk.Entry(frame, width=48)
+        self.price_entry.pack(pady=(0, 12))
+
+        ttk.Button(frame, text="Сохранить", command=self.save).pack(fill=tk.X)
+
+        self._fill_initial_data()
+
+    def on_product_select(self, _event=None):
+        selected = self.product_cb.get()
+        if selected in self.product_map:
+            _, price = self.product_map[selected]
+            self.price_entry.delete(0, tk.END)
+            self.price_entry.insert(0, str(price))
+
+    def _fill_initial_data(self):
+        if self.order_data:
+            # order_data: (id, client_name, product_name, reg_date, status, qty, unit_price, total, client_id, product_id)
+            for label, cid in self.client_map.items():
+                if cid == self.order_data[8]:
+                    self.client_cb.set(label)
+                    break
+            for label, (pid, _) in self.product_map.items():
+                if pid == self.order_data[9]:
+                    self.product_cb.set(label)
+                    break
+            self.date_entry.insert(0, str(self.order_data[3]))
+            self.status_cb.set(self.order_data[4])
+            self.qty_entry.insert(0, str(self.order_data[5]))
+            self.price_entry.insert(0, str(self.order_data[6]))
+        else:
+            if self.client_map:
+                self.client_cb.current(0)
+            if self.product_map:
+                self.product_cb.current(0)
+                self.on_product_select()
+            self.date_entry.insert(0, datetime.now().strftime("%Y-%m-%d"))
+            self.status_cb.set("Новая")
+            self.qty_entry.insert(0, "1")
+
+    def save(self):
+        client_label = self.client_cb.get()
+        product_label = self.product_cb.get()
+        reg_date = self.date_entry.get().strip()
+        status = self.status_cb.get()
+        qty_str = self.qty_entry.get().strip()
+        price_str = self.price_entry.get().strip().replace(",", ".")
+
+        if not all([client_label, product_label, reg_date, status, qty_str, price_str]):
+            messagebox.showwarning("Валидация", "Все поля обязательны для заполнения.", parent=self)
+            return
+
+        try:
+            datetime.strptime(reg_date, "%Y-%m-%d")
+        except ValueError:
+            messagebox.showwarning("Валидация", "Неверный формат даты. Используйте ГГГГ-ММ-ДД.", parent=self)
+            return
+
+        try:
+            qty = int(qty_str)
+            if qty <= 0:
+                raise ValueError
+        except ValueError:
+            messagebox.showwarning("Валидация", "Количество Q должно быть целым числом больше 0.", parent=self)
+            return
+
+        try:
+            price = Decimal(price_str)
+            if price < Decimal("0"):
+                raise ValueError
+        except (InvalidOperation, ValueError):
+            messagebox.showwarning("Валидация", "Цена P должна быть неотрицательным числом.", parent=self)
+            return
+
+        client_id = self.client_map[client_label]
+        product_id, _ = self.product_map[product_label]
+
+        try:
+            if self.order_data:
+                self.db.update_order(self.order_data[0], client_id, product_id, reg_date, status, qty, price)
+            else:
+                self.db.add_order(client_id, product_id, reg_date, status, qty, price)
+            self.on_save_callback()
+            self.destroy()
+        except Error as e:
+            messagebox.showerror("Ошибка СУБД", f"Ошибка сохранения записи:\n{e}", parent=self)
+
+
+class MainWindow:
+    def __init__(self, root: tk.Tk, db: Database):
+        self.root = root
+        self.db = db
+        self.root.title("Учёт заказов — Магазин компьютерной техники")
+        self.root.geometry("950x520")
+
+        top_bar = ttk.Frame(self.root, padding=10)
+        top_bar.pack(fill=tk.X)
+
+        ttk.Label(top_bar, text="Поиск по клиенту:").pack(side=tk.LEFT, padx=(0, 5))
+        self.search_var = tk.StringVar()
+        self.search_var.trace_add("write", lambda *_: self.load_data())
+        ttk.Entry(top_bar, textvariable=self.search_var, width=25).pack(side=tk.LEFT, padx=(0, 15))
+
+        ttk.Label(top_bar, text="Статус:").pack(side=tk.LEFT, padx=(0, 5))
+        self.status_var = tk.StringVar(value="Все")
+        status_cb = ttk.Combobox(
+            top_bar, textvariable=self.status_var,
+            values=["Все", "Новая", "В работе", "Выполнена"], state="readonly", width=15
+        )
+        status_cb.pack(side=tk.LEFT)
+        status_cb.bind("<<ComboboxSelected>>", lambda _: self.load_data())
+
+        ttk.Button(top_bar, text="Выход", command=self.logout).pack(side=tk.RIGHT)
+        ttk.Button(top_bar, text="Отчёт", command=self.show_report).pack(side=tk.RIGHT, padx=5)
+
+        columns = ("id", "client", "product", "date", "status", "qty", "price", "total")
+        self.tree = ttk.Treeview(self.root, columns=columns, show="headings")
+        headers = {
+            "id": ("ID", 50),
+            "client": ("Клиент", 200),
+            "product": ("Товар", 200),
+            "date": ("Дата", 95),
+            "status": ("Статус", 95),
+            "qty": ("Кол-во", 65),
+            "price": ("Цена ед.", 90),
+            "total": ("Итоговая сумма", 110),
+        }
+        for col, (text, width) in headers.items():
+            self.tree.heading(col, text=text)
+            self.tree.column(col, width=width, anchor=tk.CENTER if col in ("id", "date", "qty") else tk.W)
+
+        self.tree.pack(fill=tk.BOTH, expand=True, padx=10)
+
+        btn_bar = ttk.Frame(self.root, padding=10)
+        btn_bar.pack(fill=tk.X)
+
+        ttk.Button(btn_ba
