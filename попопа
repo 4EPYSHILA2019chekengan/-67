@@ -1,0 +1,315 @@
+Вот полный код файла main.py, разделённый на две части, чтобы ничего не обрезалось и не потерялись отступы.
+
+Часть 1 (main.py — начало файла, окна входа и формы заказа)
+
+python
+import tkinter as tk
+from tkinter import ttk, messagebox
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
+from mysql.connector import Error
+from database import Database
+
+
+class LoginWindow:
+    def __init__(self, root: tk.Tk, db: Database):
+        self.root = root
+        self.db = db
+        self.root.title("Авторизация — Магазин компьютерной техники")
+        self.root.geometry("360x220")
+        self.root.resizable(False, False)
+
+        frame = ttk.Frame(self.root, padding=20)
+        frame.pack(fill=tk.BOTH, expand=True)
+
+        ttk.Label(frame, text="Логин:").pack(anchor=tk.W)
+        self.login_entry = ttk.Entry(frame, width=35)
+        self.login_entry.pack(pady=(0, 10))
+
+        ttk.Label(frame, text="Пароль:").pack(anchor=tk.W)
+        self.pass_entry = ttk.Entry(frame, width=35, show="*")
+        self.pass_entry.pack(pady=(0, 15))
+
+        ttk.Button(frame, text="Войти", command=self.do_login).pack(fill=tk.X)
+
+    def do_login(self):
+        login = self.login_entry.get().strip()
+        password = self.pass_entry.get()
+
+        if not login or not password:
+            messagebox.showwarning("Ошибка ввода", "Заполните логин и пароль.")
+            return
+
+        try:
+            if self.db.authenticate(login, password):
+                self.root.destroy()
+                main_root = tk.Tk()
+                MainWindow(main_root, self.db)
+                main_root.mainloop()
+            else:
+                messagebox.showerror("Ошибка входа", "Неверный логин или пароль.")
+        except Error as e:
+            messagebox.showerror("Ошибка БД", f"Не удалось подключиться к базе данных:\n{e}")
+
+
+class OrderForm(tk.Toplevel):
+    def __init__(self, parent, db: Database, on_save_callback, order_data=None):
+        super().__init__(parent)
+        self.db = db
+        self.on_save_callback = on_save_callback
+        self.order_data = order_data
+        self.title("Редактировать заказ" if order_data else "Новый заказ")
+        self.geometry("420x360")
+        self.resizable(False, False)
+        self.grab_set()
+
+        self.clients = self.db.get_clients()
+        self.products = self.db.get_products()
+
+        self.client_map = {f"{name} (ID:{cid})": cid for cid, name in self.clients}
+        self.product_map = {f"{name} ({price} руб.)": (pid, price) for pid, name, price in self.products}
+
+        frame = ttk.Frame(self, padding=15)
+        frame.pack(fill=tk.BOTH, expand=True)
+
+        ttk.Label(frame, text="Клиент:").pack(anchor=tk.W)
+        self.client_cb = ttk.Combobox(frame, values=list(self.client_map.keys()), state="readonly", width=45)
+        self.client_cb.pack(pady=(0, 8))
+
+        ttk.Label(frame, text="Товар:").pack(anchor=tk.W)
+        self.product_cb = ttk.Combobox(frame, values=list(self.product_map.keys()), state="readonly", width=45)
+        self.product_cb.pack(pady=(0, 8))
+        self.product_cb.bind("<<ComboboxSelected>>", self.on_product_select)
+
+        ttk.Label(frame, text="Дата регистрации (ГГГГ-ММ-ДД):").pack(anchor=tk.W)
+        self.date_entry = ttk.Entry(frame, width=48)
+        self.date_entry.pack(pady=(0, 8))
+
+        ttk.Label(frame, text="Статус:").pack(anchor=tk.W)
+        self.status_cb = ttk.Combobox(frame, values=["Новая", "В работе", "Выполнена"], state="readonly", width=45)
+        self.status_cb.pack(pady=(0, 8))
+
+        ttk.Label(frame, text="Количество (Q):").pack(anchor=tk.W)
+        self.qty_entry = ttk.Entry(frame, width=48)
+        self.qty_entry.pack(pady=(0, 8))
+
+        ttk.Label(frame, text="Цена за единицу на момент заказа (P):").pack(anchor=tk.W)
+        self.price_entry = ttk.Entry(frame, width=48)
+        self.price_entry.pack(pady=(0, 12))
+
+        ttk.Button(frame, text="Сохранить", command=self.save).pack(fill=tk.X)
+
+        self._fill_initial_data()
+
+    def on_product_select(self, _event=None):
+        selected = self.product_cb.get()
+        if selected in self.product_map:
+            _, price = self.product_map[selected]
+            self.price_entry.delete(0, tk.END)
+            self.price_entry.insert(0, str(price))
+
+    def _fill_initial_data(self):
+        if self.order_data:
+            for label, cid in self.client_map.items():
+                if cid == self.order_data[8]:
+                    self.client_cb.set(label)
+                    break
+            for label, (pid, _) in self.product_map.items():
+                if pid == self.order_data[9]:
+                    self.product_cb.set(label)
+                    break
+            self.date_entry.insert(0, str(self.order_data[3]))
+            self.status_cb.set(self.order_data[4])
+            self.qty_entry.insert(0, str(self.order_data[5]))
+            self.price_entry.insert(0, str(self.order_data[6]))
+        else:
+            if self.client_map:
+                self.client_cb.current(0)
+            if self.product_map:
+                self.product_cb.current(0)
+                self.on_product_select()
+            self.date_entry.insert(0, datetime.now().strftime("%Y-%m-%d"))
+            self.status_cb.set("Новая")
+            self.qty_entry.insert(0, "1")
+
+    def save(self):
+        client_label = self.client_cb.get()
+        product_label = self.product_cb.get()
+        reg_date = self.date_entry.get().strip()
+        status = self.status_cb.get()
+        qty_str = self.qty_entry.get().strip()
+        price_str = self.price_entry.get().strip().replace(",", ".")
+
+        if not all([client_label, product_label, reg_date, status, qty_str, price_str]):
+            messagebox.showwarning("Валидация", "Все поля обязательны для заполнения.", parent=self)
+            return
+
+        try:
+            datetime.strptime(reg_date, "%Y-%m-%d")
+        except ValueError:
+            messagebox.showwarning("Валидация", "Неверный формат даты. Используйте ГГГГ-ММ-ДД.", parent=self)
+            return
+
+        try:
+            qty = int(qty_str)
+            if qty <= 0:
+                raise ValueError
+        except ValueError:
+            messagebox.showwarning("Валидация", "Количество Q должно быть целым числом больше 0.", parent=self)
+            return
+
+        try:
+            price = Decimal(price_str)
+            if price < Decimal("0"):
+                raise ValueError
+        except (InvalidOperation, ValueError):
+            messagebox.showwarning("Валидация", "Цена P должна быть неотрицательным числом.", parent=self)
+            return
+
+        client_id = self.client_map[client_label]
+        product_id, _ = self.product_map[product_label]
+
+        try:
+            if self.order_data:
+                self.db.update_order(self.order_data[0], client_id, product_id, reg_date, status, qty, price)
+            else:
+                self.db.add_order(client_id, product_id, reg_date, status, qty, price)
+            self.on_save_callback()
+            self.destroy()
+        except Error as e:
+            messagebox.showerror("Ошибка СУБД", f"Ошибка сохранения записи:\n{e}", parent=self)
+Используйте код с осторожностью.
+
+Часть 2 (main.py — главное окно, отчёт и точка входа; вставьте сразу после первой части)
+
+python
+class MainWindow:
+    def __init__(self, root: tk.Tk, db: Database):
+        self.root = root
+        self.db = db
+        self.root.title("Учёт заказов — Магазин компьютерной техники")
+        self.root.geometry("950x520")
+
+        top_bar = ttk.Frame(self.root, padding=10)
+        top_bar.pack(fill=tk.X)
+
+        ttk.Label(top_bar, text="Поиск по клиенту:").pack(side=tk.LEFT, padx=(0, 5))
+        self.search_var = tk.StringVar()
+        self.search_var.trace_add("write", lambda *_: self.load_data())
+        ttk.Entry(top_bar, textvariable=self.search_var, width=25).pack(side=tk.LEFT, padx=(0, 15))
+
+        ttk.Label(top_bar, text="Статус:").pack(side=tk.LEFT, padx=(0, 5))
+        self.status_var = tk.StringVar(value="Все")
+        status_cb = ttk.Combobox(
+            top_bar, textvariable=self.status_var,
+            values=["Все", "Новая", "В работе", "Выполнена"], state="readonly", width=15
+        )
+        status_cb.pack(side=tk.LEFT)
+        status_cb.bind("<<ComboboxSelected>>", lambda _: self.load_data())
+
+        ttk.Button(top_bar, text="Выход", command=self.logout).pack(side=tk.RIGHT)
+        ttk.Button(top_bar, text="Отчёт", command=self.show_report).pack(side=tk.RIGHT, padx=5)
+
+        columns = ("id", "client", "product", "date", "status", "qty", "price", "total")
+        self.tree = ttk.Treeview(self.root, columns=columns, show="headings")
+        headers = {
+            "id": ("ID", 50),
+            "client": ("Клиент", 200),
+            "product": ("Товар", 200),
+            "date": ("Дата", 95),
+            "status": ("Статус", 95),
+            "qty": ("Кол-во", 65),
+            "price": ("Цена ед.", 90),
+            "total": ("Итоговая сумма", 110),
+        }
+        for col, (text, width) in headers.items():
+            self.tree.heading(col, text=text)
+            self.tree.column(col, width=width, anchor=tk.CENTER if col in ("id", "date", "qty") else tk.W)
+
+        self.tree.pack(fill=tk.BOTH, expand=True, padx=10)
+
+        btn_bar = ttk.Frame(self.root, padding=10)
+        btn_bar.pack(fill=tk.X)
+
+        ttk.Button(btn_bar, text="Добавить", command=self.add_record).pack(side=tk.LEFT, padx=(0, 5))
+        ttk.Button(btn_bar, text="Изменить", command=self.edit_record).pack(side=tk.LEFT, padx=5)
+        ttk.Button(btn_bar, text="Удалить", command=self.delete_record).pack(side=tk.LEFT, padx=5)
+
+        self.rows_cache = {}
+        self.load_data()
+
+    def load_data(self):
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+        self.rows_cache.clear()
+        try:
+            rows = self.db.get_orders(self.search_var.get(), self.status_var.get())
+            for r in rows:
+                self.rows_cache[r[0]] = r
+                self.tree.insert("", tk.END, values=r[:8])
+        except Error as e:
+            messagebox.showerror("Ошибка БД", f"Не удалось загрузить заказы:\n{e}")
+
+    def add_record(self):
+        OrderForm(self.root, self.db, self.load_data)
+
+    def edit_record(self):
+        selected = self.tree.selection()
+        if not selected:
+            messagebox.showinfo("Выбор записи", "Выберите заказ для изменения.")
+            return
+        order_id = self.tree.item(selected[0])["values"][0]
+        OrderForm(self.root, self.db, self.load_data, self.rows_cache[order_id])
+
+    def delete_record(self):
+        selected = self.tree.selection()
+        if not selected:
+            messagebox.showinfo("Выбор записи", "Выберите заказ для удаления.")
+            return
+        order_id = self.tree.item(selected[0])["values"][0]
+        if messagebox.askyesno("Подтверждение", f"Удалить заказ ID {order_id}?"):
+            try:
+                self.db.delete_order(order_id)
+                self.load_data()
+            except Error as e:
+                messagebox.showerror("Ошибка СУБД", f"Не удалось удалить запись:\n{e}")
+
+    def show_report(self):
+        try:
+            total_cnt, done_cnt, done_sum = self.db.get_report_stats()
+            win = tk.Toplevel(self.root)
+            win.title("Отчёт по заказам")
+            win.geometry("360x180")
+            win.resizable(False, False)
+            frame = ttk.Frame(win, padding=20)
+            frame.pack(fill=tk.BOTH, expand=True)
+
+            ttk.Label(frame, text=f"Общее количество записей в БД: {total_cnt}", font=("Arial", 10)).pack(anchor=tk.W, pady=4)
+            ttk.Label(frame, text=f"Количество выполненных записей: {done_cnt}", font=("Arial", 10)).pack(anchor=tk.W, pady=4)
+            ttk.Label(frame, text=f"Сумма итогов («Выполнена»): {done_sum} руб.", font=("Arial", 10, "bold")).pack(anchor=tk.W, pady=4)
+            ttk.Button(frame, text="Закрыть", command=win.destroy).pack(pady=(15, 0))
+        except Error as e:
+            messagebox.showerror("Ошибка БД", f"Не удалось сформировать отчёт:\n{e}")
+
+    def logout(self):
+        self.root.destroy()
+        login_root = tk.Tk()
+        LoginWindow(login_root, self.db)
+        login_root.mainloop()
+
+
+if __name__ == "__main__":
+    database = Database()
+    try:
+        database.ensure_default_users()
+    except Error:
+        pass
+    root_window = tk.Tk()
+    LoginWindow(root_window, database)
+    root_window.mainloop()
+Используйте код с осторожностью.
+Обратите внимание, что в прошлой версии в методах edit_record и delete_record при рендеринге потерялись индексы [0] у selected и "values" — здесь они восстановлены (self.tree.item(selected[0])["values"][0]).
+Если нужно, могу:
+• Проверить и так же по частям выдать database.py или schema.sql
+• Сгенерировать готовые файлы для скачивания (.py, .sql, .md), чтобы не копировать вручную
+Подскажите, нужно ли что-то ещё?
