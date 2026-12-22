@@ -1,0 +1,13 @@
+import hashlib
+import os
+from decimal import Decimal, ROUND_HALF_UP
+import pymysql
+from pymysql import Error
+
+DB_CONFIG = {
+    'host': 'localhost',
+    'user': 'root',
+    'password': '',  # Укажите пароль локального сервера MySQL
+    'database': 'pc_store_db',
+    'charset': 'utf8mb4'
+}
